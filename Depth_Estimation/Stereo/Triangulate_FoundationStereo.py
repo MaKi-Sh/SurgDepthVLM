@@ -86,15 +86,13 @@ if __name__=="__main__":
 # Rectify images 
     cameraMatrix1 = [[l_f[0], 0, l_c[0]], [0, l_f[1], l_c[1]], [0, 0, 1]]
     distCoeffs1 = l_k
-    cameraMatrix2 = [[r_f[0], 0, r_c[0]], [0, r_f[1], r_c[1]], [0, 0, 1]]
     distCoeffs2 = r_k
     rot = np.array(rot, dtype=np.float64)
     cameraMatrix1 = np.array(cameraMatrix1, dtype=np.float64)
     distCoeffs1 = np.array(distCoeffs1, dtype=np.float64)
-    cameraMatrix2 = np.array(cameraMatrix2, dtype=np.float64)
     distCoeffs2 = np.array(distCoeffs2, dtype=np.float64)
     srcl = cv2.imread(str(img0), cv2.IMREAD_COLOR)
-    srcr = cv2.imread(str(img0), cv2.IMREAD_COLOR)
+    srcr = cv2.imread(str(img1), cv2.IMREAD_COLOR)
     imageSize = (srcl.shape[1], srcl.shape[0])  # (width, height)
     R, _ = cv2.Rodrigues(rot)
     T = np.array(trans, dtype=np.float64).reshape(3, 1)
@@ -156,7 +154,7 @@ if __name__=="__main__":
     if args.get_pc:
         with open(args.intrinsic_file, 'r') as f:
             lines = f.readlines()
-            K = np.array(list(map(float, lines[0].rstrip().split()))).astype(np.float32).reshape(3,3)
+            K = cameraMatrix1
             baseline = float(lines[1])
         K[:2] *= scale
         depth = K[0,0]*baseline/disp
