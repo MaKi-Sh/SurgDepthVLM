@@ -21,16 +21,14 @@ from omegaconf import OmegaConf
 from core.utils.utils import InputPadder
 from Utils import set_logging_format, set_seed, vis_disparity, depth2xyzmap, toOpen3dCloud
 from core.foundation_stereo import FoundationStereo
-
-
 if __name__=="__main__":
   code_dir = os.path.dirname(os.path.realpath(__file__))
   parser = argparse.ArgumentParser()
-  parser.add_argument('--left_file', default=f'{code_dir}/../assets/left.png', type=str)
-  parser.add_argument('--right_file', default=f'{code_dir}/../assets/right.png', type=str)
-  parser.add_argument('--intrinsic_file', default=f'{code_dir}/../assets/K.txt', type=str, help='camera intrinsic matrix and baseline file')
-  parser.add_argument('--ckpt_dir', default=f'{code_dir}/../pretrained_models/23-51-11/model_best_bp2.pth', type=str, help='pretrained model path')
-  parser.add_argument('--out_dir', default=f'{code_dir}/../output/', type=str, help='the directory to save results')
+  parser.add_argument('--left_file', default=f'{code_dir}/../Assets/im0.png', type=str)
+  parser.add_argument('--right_file', default=f'{code_dir}/../Assets/im1.png', type=str)
+  parser.add_argument('--intrinsic_file', default=f'{code_dir}/../Tests/K.txt', type=str, help='camera intrinsic matrix and baseline file')
+  parser.add_argument('--ckpt_dir', default=f'{code_dir}/../pretrained_models/model_best_bp2.pth', type=str, help='pretrained model path')
+  parser.add_argument('--out_dir', default=f'{code_dir}/../Tests/', type=str, help='the directory to save results')
   parser.add_argument('--scale', default=1, type=float, help='downsize the image by scale, must be <=1')
   parser.add_argument('--hiera', default=0, type=int, help='hierarchical inference (only needed for high-resolution images (>1K))')
   parser.add_argument('--z_far', default=10, type=float, help='max depth to clip in point cloud')
@@ -50,7 +48,7 @@ if __name__=="__main__":
   ckpt_dir = args.ckpt_dir
   cfg = OmegaConf.load(f'{os.path.dirname(ckpt_dir)}/cfg.yaml')
   if 'vit_size' not in cfg:
-    cfg['vit_size'] = 'vitl'
+      cfg['vit_size'] = 'vitl'
   for k in args.__dict__:
     cfg[k] = args.__dict__[k]
   args = OmegaConf.create(cfg)
@@ -59,7 +57,7 @@ if __name__=="__main__":
 
   model = FoundationStereo(args)
 
-  ckpt = torch.load(ckpt_dir)
+  ckpt = torch.load(ckpt_dir, weights_only=False)
   logging.info(f"ckpt global_step:{ckpt['global_step']}, epoch:{ckpt['epoch']}")
   model.load_state_dict(ckpt['model'])
 

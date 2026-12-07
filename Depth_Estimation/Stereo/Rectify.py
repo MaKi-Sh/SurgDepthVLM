@@ -9,6 +9,8 @@ if __name__ == "__main__":
     parser.add_argument("image_file_left", type=Path, nargs="?", default=Path("./Assets/im0.png"))
     parser.add_argument("image_file_right", type=Path, nargs="?", default=Path("./Assets/im1.png"))
     parser.add_argument("output_path", type=Path, nargs="?", default=Path("./"))
+    parser.add_argument("--baseline_scale", type=float, default=0.001,
+                        help="multiplier converting Extrinsic-T units to the K.txt baseline unit (default: mm -> m)")
     args = parser.parse_args()
 
     calibration_file = args.calibration_file
@@ -76,5 +78,10 @@ if __name__ == "__main__":
     fs.write("Q", Q)
     fs.release()
 
-    K_out = np.array(K, dtype=np.float64)
-    np.savetxt(output_path / "K.txt", K_out)
+    # FoundationStereo format: line 1 = 9 values of K (row-major), line 2 = baseline.
+    # Use the rectified intrinsics (P1), since depth is computed on the rectified images.
+    K_out = P1[:3, :3]
+    baseline = np.linalg.norm(T) * args.baseline_scale
+    with open(output_path / "K.txt", "w") as f:
+        f.write(" ".join(f"{v:.6f}" for v in K_out.flatten()) + "\n")
+        f.write(f"{baseline:.6f}\n")
