@@ -6,6 +6,42 @@ from pathlib import Path
 
 # Stereo/Tests, resolved from this file so the script runs from any directory
 TESTS = Path(__file__).resolve().parent.parent / "Tests"
+def sBGM(K, rectified_left, rectified_right, gray_left, gray_right): 
+    min_disp = 224
+    num_disp = 16 * 15  # 240 -> searches 224..463
+
+    stereo = cv2.StereoSGBM_create(
+        minDisparity=min_disp,
+        numDisparities=num_disp,
+        blockSize=window_size,
+        P1=8 * 1 * window_size**2,   # Smoothness penalty for small disparity changes (1 channel)
+        P2=32 * 1 * window_size**2,  # Smoothness penalty for larger disparity changes (P2 > P1)
+        disp12MaxDiff=1,
+        uniquenessRatio=10,
+        speckleWindowSize=100,
+        speckleRange=32,
+        preFilterCap=63,
+        mode=cv2.STEREO_SGBM_MODE_SGBM_3WAY,  # Fast 3-way pass; use MODE_HH for full 8-direction SGM
+    )
+    disparity_fixed = stereo.compute(gray_left, gray_right)
+    disparity = disparity_fixed.astype(np.float32) / 16.0
+
+# convert into point cloud
+    point_cloud = cv2.reprojectImageTo3D(disparity, Q_loaded)
+    h, w = point_cloud.shape[:2]
+    colors = cv2.cvtColor(rectified_left, cv2.COLOR_BGR2RGB)
+# SGBM marks unmatched pixels with min_disp - 1; drop them
+    mask = (disparity > min_disp) & np.isfinite(point_cloud).all(axis=2)
+    valid_points = point_cloud[mask]
+    valid_colors = colors[mask] / 255.0
+    pcd = o3d.geometry.PointCloud()
+    pcd.points = o3d.utility.Vector3dVector(valid_points)
+    pcd.colors = o3d.utility.Vector3dVector(valid_colors)
+    pcd.transform([[1, 0, 0, 0],
+                [0, -1, 0, 0],
+                [0, 0, -1, 0],
+                [0, 0, 0, 1]])
+    return [pcd]
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
