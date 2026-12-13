@@ -8,7 +8,6 @@
 
 
 import os,sys
-import argparse
 import imageio
 import torch
 import logging
@@ -21,25 +20,6 @@ from core.utils.utils import InputPadder
 from Utils import set_logging_format, set_seed, vis_disparity, depth2xyzmap, toOpen3dCloud
 from core.foundation_stereo import FoundationStereo
 def deep_learning(K, Q, args): 
-    code_dir = os.path.dirname(os.path.realpath(__file__))
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--left_file', default=f'{code_dir}/../Assets/im0.png', type=str)
-    parser.add_argument('--right_file', default=f'{code_dir}/../Assets/im1.png', type=str)
-    parser.add_argument('--intrinsic_file', default=f'{code_dir}/../Tests/K.txt', type=str, help='camera intrinsic matrix and baseline file')
-    parser.add_argument('--ckpt_dir', default=f'{code_dir}/../pretrained_models/model_best_bp2.pth', type=str, help='pretrained model path')
-    parser.add_argument('--out_dir_disparity', default=f'{code_dir}/../Tests/', type=str, help='the directory to save results')
-    parser.add_argument('--out_dir_pcd', default=f'{code_dir}/../Tests/', type=str, help='the directory to save results')
-    parser.add_argument('--scale', default=1, type=float, help='downsize the image by scale, must be <=1')
-    parser.add_argument('--hiera', default=0, type=int, help='hierarchical inference (only needed for high-resolution images (>1K))')
-    parser.add_argument('--z_far', default=10, type=float, help='max depth to clip in point cloud')
-    parser.add_argument('--valid_iters', type=int, default=32, help='number of flow-field updates during forward pass')
-    parser.add_argument('--get_pc', type=int, default=1, help='save point cloud output')
-    parser.add_argument('--remove_invisible', default=1, type=int, help='remove non-overlapping observations between left and right images from point cloud, so the remaining points are more reliable')
-    parser.add_argument('--denoise_cloud', type=int, default=1, help='whether to denoise the point cloud')
-    parser.add_argument('--denoise_nb_points', type=int, default=30, help='number of points to consider for radius outlier removal')
-    parser.add_argument('--denoise_radius', type=float, default=0.03, help='radius to use for outlier removal')
-    args = parser.parse_args()
-
     set_logging_format()
     set_seed(0)
     torch.autograd.set_grad_enabled(False)
