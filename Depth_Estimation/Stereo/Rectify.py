@@ -33,7 +33,7 @@ def Rectify(args):
     srcr = cv2.imread(str(image_file_right), cv2.IMREAD_COLOR)
     imageSize = (srcl.shape[1], srcl.shape[0])  # (width, height)
     R, _ = cv2.Rodrigues(rot)
-    T = np.array(trans, dtype=np.float64).reshape(3, 1)
+    T = np.array(trans, dtype=np.float64).reshape(3, 1) * args.baseline_scale
 
     R1, R2, P1, P2, Q, validPixROI1, validPixROI2 = cv2.stereoRectify(
         cameraMatrix1, distCoeffs1,
@@ -56,4 +56,4 @@ def Rectify(args):
     rectified_right = cv2.remap(srcr, map2_x, map2_y, cv2.INTER_LINEAR)
     gray_left = cv2.cvtColor(rectified_left, cv2.COLOR_BGR2GRAY)
     gray_right = cv2.cvtColor(rectified_right, cv2.COLOR_BGR2GRAY)
-    return K,Q, rectified_left, rectified_right, gray_left, gray_right
+    return P1[:3, :3], Q, rectified_left, rectified_right, gray_left, gray_right

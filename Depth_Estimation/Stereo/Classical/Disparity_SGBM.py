@@ -5,7 +5,7 @@ from pathlib import Path
 
 # Stereo/Tests, resolved from this file so the script runs from any directory
 TESTS = Path(__file__).resolve().parent.parent / "Tests"
-def sGBM(K, Q, rectified_left, rectified_right, gray_left, gray_right):
+def sGBM(K, Q, rectified_left, rectified_right, gray_left, gray_right, args):
     window_size = 5
     min_disp = 224
     num_disp = 16 * 15  # 240 -> searches 224..463
@@ -45,6 +45,13 @@ def sGBM(K, Q, rectified_left, rectified_right, gray_left, gray_right):
     pcd = o3d.geometry.PointCloud()
     pcd.points = o3d.utility.Vector3dVector(valid_points)
     pcd.colors = o3d.utility.Vector3dVector(valid_colors)
+    keep_mask = (np.asarray(pcd.points)[:,2]>0) & (np.asarray(pcd.points)[:,2]<=args.z_far)
+    keep_ids = np.arange(len(np.asarray(pcd.points)))[keep_mask]
+    pcd = pcd.select_by_index(keep_ids)
+
+    if args.denoise_cloud:
+        cl, ind = pcd.remove_radius_outlier(nb_points=args.denoise_nb_points, radius=args.denoise_radius)
+        pcd = pcd.select_by_index(ind)
     pcd.transform([[1, 0, 0, 0],
                 [0, -1, 0, 0],
                 [0, 0, -1, 0],

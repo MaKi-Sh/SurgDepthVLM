@@ -8,23 +8,20 @@
 
 
 import os,sys
-import imageio
 import torch
-import logging
 import cv2
 import numpy as np
 code_dir = os.path.dirname(os.path.realpath(__file__))
 sys.path.append(f'{code_dir}/../')
 from omegaconf import OmegaConf
 from core.utils.utils import InputPadder
-from Utils import set_logging_format, set_seed, vis_disparity, depth2xyzmap, toOpen3dCloud
+from Utils import vis_disparity, depth2xyzmap, toOpen3dCloud
 from core.foundation_stereo import FoundationStereo
-def deep_learning(K, Q, args): 
-    set_logging_format()
-    set_seed(0)
+_model = None  # loaded once, reused on later calls
+
+def deep_learning(K, Q, scale, left_img, right_img, args):
+    global _model
     torch.autograd.set_grad_enabled(False)
-    os.makedirs(args.out_dir_disparity, exist_ok=True)
-    os.makedirs(args.out_dir_pcd, exist_ok=True)
 
     ckpt_dir = args.ckpt_dir
     cfg = OmegaConf.load(f'{os.path.dirname(ckpt_dir)}/cfg.yaml')
@@ -33,28 +30,22 @@ def deep_learning(K, Q, args):
     for k in args.__dict__:
         cfg[k] = args.__dict__[k]
     args = OmegaConf.create(cfg)
-    logging.info(f"args:\n{args}")
-    logging.info(f"Using pretrained model from {ckpt_dir}")
 
-    model = FoundationStereo(args)
+    if _model is None:
+        _model = FoundationStereo(args)
+        ckpt = torch.load(ckpt_dir, weights_only=False)
+        _model.load_state_dict(ckpt['model'])
+        _model.cuda()
+        _model.eval()
+    model = _model
 
-    ckpt = torch.load(ckpt_dir, weights_only=False)
-    logging.info(f"ckpt global_step:{ckpt['global_step']}, epoch:{ckpt['epoch']}")
-    model.load_state_dict(ckpt['model'])
-
-    model.cuda()
-    model.eval()
-
-    code_dir = os.path.dirname(os.path.realpath(__file__))
-    img0 = imageio.imread(args.left_file)
-    img1 = imageio.imread(args.right_file)
-    scale = args.scale
+    img0 = cv2.cvtColor(left_img, cv2.COLOR_BGR2RGB)
+    img1 = cv2.cvtColor(right_img, cv2.COLOR_BGR2RGB)
     assert scale<=1, "scale must be <=1"
     img0 = cv2.resize(img0, fx=scale, fy=scale, dsize=None)
     img1 = cv2.resize(img1, fx=scale, fy=scale, dsize=None)
     H,W = img0.shape[:2]
     img0_ori = img0.copy()
-    logging.info(f"img0: {img0.shape}")
 
     img0 = torch.as_tensor(img0).cuda().float()[None].permute(0,3,1,2)
     img1 = torch.as_tensor(img1).cuda().float()[None].permute(0,3,1,2)
@@ -76,18 +67,21 @@ def deep_learning(K, Q, args):
         us_right = xx-disp
         invalid = us_right<0
         disp[invalid] = np.inf
-        K[:2] *= scale
-        depth = K[0,0]*baseline/disp
-        xyz_map = depth2xyzmap(depth, K)
-        pcd = toOpen3dCloud(xyz_map.reshape(-1,3), img0_ori.reshape(-1,3))
-        keep_mask = (np.asarray(pcd.points)[:,2]>0) & (np.asarray(pcd.points)[:,2]<=args.z_far)
-        keep_ids = np.arange(len(np.asarray(pcd.points)))[keep_mask]
-        pcd = pcd.select_by_index(keep_ids)
+    K[:2] *= scale
+    depth = K[0,0]/abs(Q[3,2])/disp  # baseline = 1/|Q[3,2]|
+    xyz_map = depth2xyzmap(depth, K)
+    pcd = toOpen3dCloud(xyz_map.reshape(-1,3), img0_ori.reshape(-1,3))
+    keep_mask = (np.asarray(pcd.points)[:,2]>0) & (np.asarray(pcd.points)[:,2]<=args.z_far)
+    keep_ids = np.arange(len(np.asarray(pcd.points)))[keep_mask]
+    pcd = pcd.select_by_index(keep_ids)
 
     if args.denoise_cloud:
-        logging.info("[Optional step] denoise point cloud...")
         cl, ind = pcd.remove_radius_outlier(nb_points=args.denoise_nb_points, radius=args.denoise_radius)
         inlier_cloud = pcd.select_by_index(ind)
         pcd = inlier_cloud
-        
+
+    pcd.transform([[1, 0, 0, 0],
+                [0, -1, 0, 0],
+                [0, 0, -1, 0],
+                [0, 0, 0, 1]])
     return pcd, vis
