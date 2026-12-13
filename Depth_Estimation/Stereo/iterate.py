@@ -1,9 +1,10 @@
-import Rectify
+import Rectify 
 import argparse
 from pathlib import Path
 from Classical import Disparity_SGBM
 import open3d as o3d
 import imageio
+from Deep_Learning import Triangulate_deeplearning
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".pcd"}
 def classical(): 
@@ -39,7 +40,6 @@ def deeplearning():
     parser = argparse.ArgumentParser()
     parser.add_argument('--left_file', default=f'{code_dir}/../Assets/im0.png', type=str)
     parser.add_argument('--right_file', default=f'{code_dir}/../Assets/im1.png', type=str)
-    parser.add_argument('--intrinsic_file', default=f'{code_dir}/../Tests/K.txt', type=str, help='camera intrinsic matrix and baseline file')
     parser.add_argument('--ckpt_dir', default=f'{code_dir}/../pretrained_models/model_best_bp2.pth', type=str, help='pretrained model path')
     parser.add_argument('--out_dir_disparity', default=f'{code_dir}/../Tests/', type=str, help='the directory to save results')
     parser.add_argument('--out_dir_pcd', default=f'{code_dir}/../Tests/', type=str, help='the directory to save results')
@@ -67,6 +67,6 @@ def deeplearning():
         args.image_file_left = left_img
         args.image_file_right = right_img
         K, Q, rectified_left, rectified_right, gray_left, gray_right = Rectify.Rectify(args)
-        pcd, disparity = Disparity_SGBM.sGBM(K, Q, rectified_left, rectified_right, gray_left, gray_right)
+        pcd, disparity = Triangulate_deeplearning.deep_learning(K, Q, args)
         imageio.imwrite(str(args.output_path_disp / f"disparity{img_num}.png"), disparity)
         o3d.io.write_point_cloud(str(args.output_path_pcd / f"pointcloud{img_num}.pcd"), pcd)
