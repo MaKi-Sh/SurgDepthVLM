@@ -28,11 +28,11 @@ def classical():
     left_images = sorted(p for p in args.folder_left.iterdir()
                          if p.is_file() and p.suffix.lower() in IMAGE_EXTS)
 
-    for img_num, left_img in enumerate(left_images):
+    for img_num, left_img in enumerate(tqdm(left_images, desc="Processing images")):
         # The matching right image is assumed to have the same file name.
         right_img = args.folder_right / left_img.name
         if not right_img.exists():
-            print(f"Skipping {left_img.name}: no matching image in {args.folder_right}")
+            tqdm.write(f"Skipping {left_img.name}: no matching image in {args.folder_right}")
             continue
         # Rectify.rectify() reads args.image_file_left / args.image_file_right,
         # so point them at this pair before each call.
@@ -40,7 +40,7 @@ def classical():
         args.image_file_right = right_img
         K, Q, rectified_left, rectified_right, gray_left, gray_right = Rectify.Rectify(args)
         pcd, disparity = Disparity_SGBM.sGBM(K, Q, rectified_left, rectified_right, gray_left, gray_right, args)
-        imageio.imwrite(str(args.output_path_disp / f"disparity{img_num}.png"), disparity)
+        imageio.imwrite(str(args.output_path_disp / f"disparity{img_num}.tiff"), disparity)
         o3d.io.write_point_cloud(str(args.output_path_pcd / f"pointcloud{img_num}.pcd"), pcd)
 def deeplearning():
     code_dir = os.path.dirname(os.path.realpath(__file__))
@@ -82,5 +82,8 @@ def deeplearning():
         args.image_file_right = right_img
         K, Q, rectified_left, rectified_right, gray_left, gray_right = Rectify.Rectify(args)
         pcd, disparity = Triangulate_deeplearning.deep_learning(K, Q, args.scale, rectified_left, rectified_right, args)
-        imageio.imwrite(str(args.output_path_disp / f"disparity{img_num}.png"), disparity)
+        imageio.imwrite(str(args.output_path_disp / f"disparity{img_num}.tiff"), disparity)
         o3d.io.write_point_cloud(str(args.output_path_pcd / f"pointcloud{img_num}.pcd"), pcd)
+
+if __name__ == "__main__": 
+    classical()

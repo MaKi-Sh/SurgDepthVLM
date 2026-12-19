@@ -84,4 +84,5 @@ def deep_learning(K, Q, scale, left_img, right_img, args):
                 [0, -1, 0, 0],
                 [0, 0, -1, 0],
                 [0, 0, 0, 1]])
-    return pcd, vis
+    disp_out = np.where(np.isfinite(disp), disp, 0).astype(np.float32)  # raw disparity in px, 0 = invalid
+    return pcd, disp_out

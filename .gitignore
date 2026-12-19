@@ -1,0 +1,35 @@
+# Model weights / checkpoints
+*.pth
+*.pt
+*.ckpt
+*.safetensors
+*.onnx
+*.bin
+*.h5
+
+# Archives
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+
+# Large data / outputs
+*.npy
+*.npz
+*.ply
+*.mp4
+*.avi
+
+# Python
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# Environments / editors
+.venv/
+venv/
+.env
+.vscode/
+.idea/
+.DS_Store

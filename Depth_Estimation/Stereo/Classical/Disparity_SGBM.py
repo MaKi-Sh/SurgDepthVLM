@@ -7,8 +7,8 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parent.parent / "Tests"
 def sGBM(K, Q, rectified_left, rectified_right, gray_left, gray_right, args):
     window_size = 5
-    min_disp = 224
-    num_disp = 16 * 15  # 240 -> searches 224..463
+    min_disp = 16
+    num_disp = 16 * 18  # 288 -> searches 16..303 (covers 99.5% of SCARED ground-truth disparities)
 
     stereo = cv2.StereoSGBM_create(
         minDisparity=min_disp,
@@ -56,4 +56,5 @@ def sGBM(K, Q, rectified_left, rectified_right, gray_left, gray_right, args):
                 [0, -1, 0, 0],
                 [0, 0, -1, 0],
                 [0, 0, 0, 1]])
-    return pcd, vis
+    disparity_out = np.where(valid, disparity, 0).astype(np.float32)  # raw disparity in px, 0 = invalid
+    return pcd, disparity_out
