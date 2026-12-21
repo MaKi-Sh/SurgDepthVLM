@@ -1,7 +1,8 @@
 import numpy as np
 import cv2
 
-def Rectify(args): 
+
+def Rectify(args):
     calibration_file = args.calibration_file
     image_file_left = args.image_file_left
     image_file_right = args.image_file_right
@@ -19,7 +20,7 @@ def Rectify(args):
     rot = data["Extrinsic-Omega"]
     trans = data["Extrinsic-T"]
     # Rectify images
-    K =  [[l_f[0], 0, l_c[0]], [0, l_f[1], l_c[1]], [0, 0, 1]]
+    K = [[l_f[0], 0, l_c[0]], [0, l_f[1], l_c[1]], [0, 0, 1]]
     cameraMatrix1 = [[l_f[0], 0, l_c[0]], [0, l_f[1], l_c[1]], [0, 0, 1]]
     distCoeffs1 = l_k
     cameraMatrix2 = [[r_f[0], 0, r_c[0]], [0, r_f[1], r_c[1]], [0, 0, 1]]
@@ -36,12 +37,16 @@ def Rectify(args):
     T = np.array(trans, dtype=np.float64).reshape(3, 1) * args.baseline_scale
 
     R1, R2, P1, P2, Q, validPixROI1, validPixROI2 = cv2.stereoRectify(
-        cameraMatrix1, distCoeffs1,
-        cameraMatrix2, distCoeffs2,
-        imageSize, R, T,
+        cameraMatrix1,
+        distCoeffs1,
+        cameraMatrix2,
+        distCoeffs2,
+        imageSize,
+        R,
+        T,
         flags=cv2.CALIB_ZERO_DISPARITY,
         alpha=-1,
-        newImageSize=(0, 0)
+        newImageSize=(0, 0),
     )
 
     map1_x, map1_y = cv2.initUndistortRectifyMap(
