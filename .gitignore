@@ -33,3 +33,7 @@ venv/
 .vscode/
 .idea/
 .DS_Store
+
+# Local outputs
+*.png
+*.pcd
