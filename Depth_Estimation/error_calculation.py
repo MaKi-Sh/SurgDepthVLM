@@ -31,11 +31,15 @@ def find_pairs(gt_root: Path, pred_root: Path):
 def metrics(pred_disp, gt_disp, min_disp=0.0, max_disp=None):
     pred = pred_disp.astype(np.float32)
     gt = gt_disp.astype(np.float32)
-    valid_mask = (gt > min_disp) & np.isfinite(gt) & np.isfinite(pred) & (pred > 0)
+    gt_valid = (gt > min_disp) & np.isfinite(gt)
     if max_disp is not None:
-        valid_mask &= gt <= max_disp
+        gt_valid &= gt <= max_disp
+    valid_mask = gt_valid & np.isfinite(pred) & (pred > 0)
+    # % of pixels that have ground truth but no prediction (method left them invalid / filtered out)
+    n_gt = np.count_nonzero(gt_valid)
+    skipped_pct = 100.0 * (n_gt - np.count_nonzero(valid_mask)) / n_gt if n_gt else float("nan")
     if not np.any(valid_mask):
-        return (float("nan"),) * 4
+        return (float("nan"),) * 4 + (float(skipped_pct),)
     valid_pred = pred[valid_mask]
     valid_gt = gt[valid_mask]
     abs_diff = np.abs(valid_pred - valid_gt)
@@ -45,7 +49,7 @@ def metrics(pred_disp, gt_disp, min_disp=0.0, max_disp=None):
     rmse = np.sqrt(mse)
     ratio = np.maximum(valid_pred / valid_gt, valid_gt / valid_pred)
     delta_110 = np.mean(ratio < 1.10) * 100.0
-    return float(mae), float(abs_rel), float(rmse), float(delta_110)
+    return float(mae), float(abs_rel), float(rmse), float(delta_110), float(skipped_pct)
 
 
 if __name__ == "__main__":
@@ -64,6 +68,7 @@ if __name__ == "__main__":
         "abs_rel",
         "rmse",
         "delta_110",
+        "skipped_pct",
     ]
     with open(args.out_csv, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fields)
@@ -77,7 +82,7 @@ if __name__ == "__main__":
             parts = (
                 rel.parts
             )  # e.g. ('dataset_1', 'keyframe_2', 'data', 'disparity', '000123.tiff')
-            mae, abs_rel, rmse, delta_110 = metrics(pred, gt, max_disp=args.max_disp)
+            mae, abs_rel, rmse, delta_110, skipped_pct = metrics(pred, gt, max_disp=args.max_disp)
             writer.writerow(
                 {
                     "path": str(rel),
@@ -88,6 +93,7 @@ if __name__ == "__main__":
                     "abs_rel": abs_rel,
                     "rmse": rmse,
                     "delta_110": delta_110,
+                    "skipped_pct": skipped_pct,
                 }
             )
             f.flush()

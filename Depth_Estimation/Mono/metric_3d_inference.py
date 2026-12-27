@@ -150,7 +150,10 @@ import cv2
 import numpy as np
 
 
-def inference(args, rect_image, Q, P1, P2, model):
+def inference(args, rect_image, Q, P1, P2, model, ref_disp=None):
+    # ref_disp: optional reference disparity (px, 0 = invalid) on the same grid as rect_image,
+    # e.g. FoundationStereo's output cropped by crop_roi. If given, the predicted depth is
+    # median-scaled to match it. Returns (pcd, disparity, scale_factor).
     # rect_image is the rectified left image as a BGR array (from Rectify).
     rectified_left = rect_image
     rgb_origin = np.ascontiguousarray(rectified_left[:, :, ::-1])
@@ -222,9 +225,26 @@ def inference(args, rect_image, Q, P1, P2, model):
     pred_depth = pred_depth * canonical_to_real_scale  # now the depth is metric
     pred_depth = torch.clamp(pred_depth, 0, 300)
 
-    # depth (m) -> disparity (px): d = fx * B / Z, with P2[0, 3] = -fx * B
+    # Metric3D depth is in metres. Express it in the same unit as the baseline in P2/Q
+    # (Extrinsic-T is in mm, scaled by baseline_scale: 1 -> mm, 0.001 -> m), so that the
+    # disparity is in px and the point cloud comes out in that unit, as in Stereo.
+    pred_depth = pred_depth * (1000.0 * args.baseline_scale)
+
+    # depth -> disparity (px): d = fx * B / Z, with P2[0, 3] = -fx * B
     depth = pred_depth.cpu().numpy().astype(np.float32)
     fx_baseline = abs(float(P2[0, 3]))
+
+    # Median scaling: Metric3D's absolute scale is unreliable on endoscopy, so match the
+    # median depth of the reference over pixels valid in both.
+    scale_factor = 1.0
+    if ref_disp is not None:
+        both = (ref_disp > 0) & (depth > 0)
+        if both.sum() < 100:
+            raise ValueError("too few valid reference pixels for median scaling")
+        ref_depth = fx_baseline / ref_disp[both]
+        scale_factor = float(np.median(ref_depth) / np.median(depth[both]))
+        depth = depth * scale_factor
+
     valid = depth > 0
     disparity = np.zeros_like(depth, dtype=np.float32)
     disparity[valid] = fx_baseline / depth[valid]
@@ -267,4 +287,4 @@ def inference(args, rect_image, Q, P1, P2, model):
     pcd.transform([[1, 0, 0, 0], [0, -1, 0, 0], [0, 0, -1, 0], [0, 0, 0, 1]])
     # raw disparity in px, 0 = invalid (same format as Stereo)
     disparity_out = np.where(valid, disparity, 0).astype(np.float32)
-    return pcd, disparity_out
+    return pcd, disparity_out, scale_factor

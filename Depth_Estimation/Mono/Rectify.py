@@ -70,6 +70,10 @@ def Rectify(args):
         P1[1, 2] -= y
     else:
         rect_left_clean = rectified_left
+        x, y, w, h = 0, 0, imageSize[0], imageSize[1]
+
+    # Crop of the full rectified image that the outputs cover: x, y, w, h, full_w, full_h.
+    crop_roi = (x, y, w, h, imageSize[0], imageSize[1])
 
     # Full 3x4 P2: P2[0, 3] = -fx * baseline, needed for depth -> disparity.
-    return P1[:3, :3], P2, Q, rect_left_clean
+    return P1[:3, :3], P2, Q, rect_left_clean, crop_roi
