@@ -4,11 +4,35 @@ from anthropic import Anthropic
 from collections import defaultdict
 import random
 import time
-from pycocotools import annToMask
+from pycocotools.coco import COCO
 import re
+import cv2
+import numpy as np
 
 SEG = re.compile(r"<SEG:\s*A?(\d+)\s*>")
-def convert_to_ids(text, valid_ids): 
+INSTRUMENTS = {
+    "Monopolar Curved Scissors",
+    "Bipolar Forceps",
+    "Prograsp Forceps",
+    "Suction",
+    "Large Needle Driver",
+    "Stapler",
+    "Ultrasound Probe",
+}
+POSITIONS = [
+    "top left",
+    "top",
+    "top right",
+    "left",
+    "center",
+    "right",
+    "lower left",
+    "down",
+    "lower right",
+]
+
+
+def convert_to_ids(text, valid_ids):
     ids = [int(x) for x in SEG.findall(text)]
     clean = SEG.sub("<SEG>", text)
     if "<SEG" in SEG.sub("", text):
@@ -17,45 +41,75 @@ def convert_to_ids(text, valid_ids):
         return None
     return clean, ids
 
-def make_absolute_pos(resolution, annotation):
-    mask = annToMask(annotation)
-    x = resolution.first / 3
-    y = resolution.second / 3
-    maximum = 0
-    maximum_ind = [-1, -1]
-    for a in range(3):
-        for b in range(3):
-            pixels = 0
-            for i in range(a * x, (a + 1) * x):
-                for j in range(b * y, (b + 1) * y):
-                    if mask[i][j] == 1:
-                        pixels += 1
-            maximum = max(maximum, pixels)
-            if maximum == pixels:
-                maximum_ind = [a, b]
-    if maximum_ind == [0, 0]:
-        return "top left"
-    elif maximum_ind == [0, 1]:
-        return "top"
-    elif maximum_ind == [0, 2]:
-        return "top right"
-    elif maximum_ind == [1, 0]:
-        return "left"
-    elif maximum_ind == [1, 1]:
-        return "center"
-    elif maximum_ind == [1, 2]:
-        return "right"
-    elif maximum_ind == [2, 0]:
-        return "lower left"
-    elif maximum_ind == [2, 1]:
-        return "down"
-    elif maximum_ind == [2, 2]:
-        return "lower right"
-    else:
-        raise ValueError("Invalid annotation")
-        return None
+
+def build_masks(coco_api, anns, names):
+    """Call once per image. Returns {annotation id: mask}, instruments only."""
+    return {
+        a["id"]: coco_api.annToMask(a)
+        for a in anns
+        if names[a["category_id"]] in INSTRUMENTS
+    }
 
 
+def adjacent(ann_id, anns, names, masks, gap=10):
+    """Return (ids adjacent to ann_id, sentences describing each pair)."""
+    if ann_id not in masks:  # tissue, clip, etc.
+        return [], []
+
+    by_id = {a["id"]: a for a in anns}
+
+    def label(i):
+        return f"{names[by_id[i]['category_id']]} <SEG: A{i}>"
+
+    def layer(i):
+        value = by_id[i].get("attributes", {}).get("depth_layer")
+        return None if value in (None, "", "null", "None", "unclear") else int(value)
+
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * gap + 1, 2 * gap + 1))
+    grown = cv2.dilate(masks[ann_id], kernel)
+
+    ids, sentences = [], []
+    for other_id, other_mask in masks.items():
+        if other_id == ann_id or not np.any(grown & other_mask):
+            continue
+        ids.append(other_id)
+
+        mine, theirs = layer(ann_id), layer(other_id)
+        if mine is None or theirs is None:
+            sentences.append(
+                f"The {label(ann_id)} and the {label(other_id)} are near each other, "
+                "but neither covers the other."
+            )
+        elif mine == theirs:
+            print(f"CHECK: A{ann_id} and A{other_id} are both on layer {mine}")
+        else:
+            top, bottom = (ann_id, other_id) if mine < theirs else (other_id, ann_id)
+            sentences.append(
+                f"The {label(top)} is partly covering the {label(bottom)}."
+            )
+
+    return ids, sentences
+
+
+def make_absolute_pos(mask, single=0.5, cover=0.75):
+    rows, cols = np.nonzero(mask)
+    if len(rows) == 0:
+        raise ValueError("Empty mask")
+    h, w = mask.shape
+    cells = (rows * 3 // h) * 3 + (cols * 3 // w)
+    share = np.bincount(cells, minlength=9) / len(rows)
+
+    order = np.argsort(-share)
+    if share[order[0]] >= single:
+        return [POSITIONS[order[0]]]
+
+    result, total = [], 0.0
+    for i in order:
+        result.append(POSITIONS[i])
+        total += share[i]
+        if total >= cover:
+            break
+    return result
 
 
 if __name__ == "__main__":
@@ -70,6 +124,7 @@ if __name__ == "__main__":
         help="Path to save modified annotations",
     )
     args = parser.parse_args()
+    coco_api = COCO(args.annotation_path)
     client = Anthropic()
     with open(f"{args.annotation_path}") as f:
         coco = json.load(f)
@@ -79,14 +134,19 @@ if __name__ == "__main__":
     by_image = defaultdict(list)
     for ann in coco["annotations"]:
         by_image[ann["image_id"]].append(ann)
-    system_prompt = f"""
+
+    def build_system_prompt(n, m):
+        """n = number of instruments, m = number of adjacent pairs in this image."""
+        fusion = m + min(3, n * (n - 1) // 2 - m)
+        total = 5 * n + fusion + 1
+        return f"""
     Context: 
     - Surgical robotics labels of tools and artifacts in a singular frame. The photo will not be provided, only json labels with attributes are provided. 
     - For depth_layer attribute, None means it is neither occluding nor being occluded by any instruments, the lower the depth layer, the closer the instrument is to the camera 
     
     Question requirements: 
-    - Let n be the number of instruments and m be the number of adjacent instrument pairs
-    - Q = 5n + m + min(3, n(n-1)/2 - m) + 1 where Q is the number of questions in a particular frame
+    - This frame has {n} instruments and {m} adjacent instrument pairs
+    - Write exactly {total} questions for this frame
     - Must have one question per instrument per topic ({random.choice(["true or false", "short answer", "sentance"])}), which is listed below 
     - Topics: 
         - Occulation (one instrument blocking another)
@@ -94,7 +154,7 @@ if __name__ == "__main__":
         - State (Open, Closed, etc as described in the attributes)
         - Contact (as descibed in the attribute)
         - Absolute location
-    - Must have n/2 - m fusion questions relating to the interactions between two or more instruments including relative position ({random.choice(["true or false", "short answer", "sentance"])})
+    - Must have exactly {fusion} fusion questions relating to the interactions between two or more instruments including relative position ({random.choice(["true or false", "short answer", "sentance"])})
     - One question on the observed description of the general surgical scene (long answer / paragraph answer)
 
     Guidelines with equal significance: 
@@ -106,8 +166,11 @@ if __name__ == "__main__":
     - There must be one question about describing the surgical scene, where the answer does not involve using the <SEG> token
     - Each tool in the input has a "ref". When referencing a tool, write its name followed by <SEG: ref>, e.g. "Bipolar Forceps <SEG: A1753>"
     - Only use refs that appear in the input
+    - "absolute_pos" lists the region/s of the frame the tool occupies, largest share first. If there are several, the answer must name all of them
+    - "adjacent_to" lists the refs of adjacent tools, and "adjacency" describes how they overlap
     - Must be written in the format <SEG: A00> (case sensitive)
     """
+
     # schema is sample
     schema = {
         "type": "object",
@@ -117,37 +180,68 @@ if __name__ == "__main__":
                 "items": {
                     "type": "object",
                     "properties": {
-                            "topic": {
-                                "type": "string",
-                                "enum": ["occlusion", "action_state", "state", "contact",
-                                         "absolute_location", "fusion", "scene_description"],
-                            },
-                            "question_type": {
-                                "type": "string",
-                                "enum": ["true_or_false", "short_answer", "sentence", "paragraph"],
-                            },
-                            "instruments": {          # tools this Q&A refers to
-                                "type": "array",
-                                "items": {"type": "string"},
-                            },
-                            "question": {"type": "string"},
-                            "answer": {"type": "string"},
+                        "topic": {
+                            "type": "string",
+                            "enum": [
+                                "occlusion",
+                                "action_state",
+                                "state",
+                                "contact",
+                                "absolute_location",
+                                "fusion",
+                                "scene_description",
+                            ],
                         },
-                    "required": ["topic", "question_type", "instruments", "question", "answer"],
+                        "question_type": {
+                            "type": "string",
+                            "enum": [
+                                "true_or_false",
+                                "short_answer",
+                                "sentence",
+                                "paragraph",
+                            ],
+                        },
+                        "instruments": {  # tools this Q&A refers to
+                            "type": "array",
+                            "items": {"type": "string"},
+                        },
+                        "question": {"type": "string"},
+                        "answer": {"type": "string"},
+                    },
+                    "required": [
+                        "topic",
+                        "question_type",
+                        "instruments",
+                        "question",
+                        "answer",
+                    ],
                     "additionalProperties": False,
                 },
             }
-        }
+        },
+        "required": ["qa_pairs"],
+        "additionalProperties": False,
     }
     requests = []
     for img in coco["images"]:
         tools = []
-        for ann in by_image[img["id"]]:
+        anns = by_image[img["id"]]
+        masks = build_masks(coco_api, anns, names)
+        adjacent_pairs = set()
+        for ann in anns:
+            if ann["id"] not in masks:  # tissue, clip, etc.
+                continue
+            adjacent_ids, sentences = adjacent(ann["id"], anns, names, masks)
+            for other_id in adjacent_ids:
+                adjacent_pairs.add(frozenset((ann["id"], other_id)))
             tools.append(
                 {
                     "ref": f"A{ann['id']}",
-                    "tool": names[ann["category_id"]],
+                    "type": names[ann["category_id"]],
                     "attributes": ann.get("attributes", {}),
+                    "absolute_pos": make_absolute_pos(masks[ann["id"]]),
+                    "adjacent_to": [f"A{i}" for i in adjacent_ids],
+                    "adjacency": sentences,
                 }
             )
         if not tools:
@@ -158,7 +252,7 @@ if __name__ == "__main__":
                 "params": {
                     "model": "claude-haiku-5-5",
                     "max_tokens": 10000,
-                    "system": system_prompt,
+                    "system": build_system_prompt(len(tools), len(adjacent_pairs)),
                     "output_config": {
                         "format": {"type": "json_schema", "schema": schema}
                     },
@@ -205,6 +299,8 @@ if __name__ == "__main__":
                 {
                     "image_id": image_id,
                     "file_name": file_names[image_id],
+                    "topic": qa["topic"],
+                    "question_type": qa["question_type"],
                     "question": q_text,
                     "answer": a_text,
                     "question_seg_ann_ids": q_ids,
