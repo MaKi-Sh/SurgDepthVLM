@@ -5,7 +5,17 @@ from collections import defaultdict
 import random
 import time
 from pycocotools import annToMask
+import re
 
+SEG = re.compile(r"<SEG:\s*A?(\d+)\s*>")
+def convert_to_ids(text, valid_ids): 
+    ids = [int(x) for x in SEG.findall(text)]
+    clean = SEG.sub("<SEG>", text)
+    if "<SEG" in SEG.sub("", text):
+        return None
+    if any(i not in valid_ids for i in ids):
+        return None
+    return clean, ids
 
 def make_absolute_pos(resolution, annotation):
     mask = annToMask(annotation)
@@ -44,6 +54,8 @@ def make_absolute_pos(resolution, annotation):
     else:
         raise ValueError("Invalid annotation")
         return None
+
+
 
 
 if __name__ == "__main__":
@@ -92,27 +104,40 @@ if __name__ == "__main__":
     - There should be one <SEG> token in the Q&A pair for each distinct tool in the frame
     - When referencing a specific tool, action, or state, ALWAYS use the specific word/s or form of the word listed in the input
     - There must be one question about describing the surgical scene, where the answer does not involve using the <SEG> token
+    - Each tool in the input has a "ref". When referencing a tool, write its name followed by <SEG: ref>, e.g. "Bipolar Forceps <SEG: A1753>"
+    - Only use refs that appear in the input
+    - Must be written in the format <SEG: A00> (case sensitive)
     """
     # schema is sample
     schema = {
-        "id": "id",
         "type": "object",
         "properties": {
-            "fruits": {
+            "qa_pairs": {
                 "type": "array",
                 "items": {
                     "type": "object",
                     "properties": {
-                        "name": {"type": "string"},
-                        "color": {"type": "string"},
-                    },
-                    "required": ["name", "color"],
+                            "topic": {
+                                "type": "string",
+                                "enum": ["occlusion", "action_state", "state", "contact",
+                                         "absolute_location", "fusion", "scene_description"],
+                            },
+                            "question_type": {
+                                "type": "string",
+                                "enum": ["true_or_false", "short_answer", "sentence", "paragraph"],
+                            },
+                            "instruments": {          # tools this Q&A refers to
+                                "type": "array",
+                                "items": {"type": "string"},
+                            },
+                            "question": {"type": "string"},
+                            "answer": {"type": "string"},
+                        },
+                    "required": ["topic", "question_type", "instruments", "question", "answer"],
                     "additionalProperties": False,
                 },
             }
-        },
-        "required": ["fruits"],
-        "additionalProperties": False,
+        }
     }
     requests = []
     for img in coco["images"]:
@@ -120,6 +145,7 @@ if __name__ == "__main__":
         for ann in by_image[img["id"]]:
             tools.append(
                 {
+                    "ref": f"A{ann['id']}",
                     "tool": names[ann["category_id"]],
                     "attributes": ann.get("attributes", {}),
                 }
@@ -128,7 +154,7 @@ if __name__ == "__main__":
             continue
         requests.append(
             {
-                "custom_id": f"{img}",
+                "custom_id": str(img["id"]),
                 "params": {
                     "model": "claude-haiku-5-5",
                     "max_tokens": 10000,
@@ -143,14 +169,14 @@ if __name__ == "__main__":
     batch = client.messages.batches.create(requests=requests)
     print("Batch ID:", batch.id)  # save this!
 
-    # 2. Wait until it's done
     while batch.processing_status != "ended":
         time.sleep(60)
         batch = client.messages.batches.retrieve(batch.id)
         print(batch.processing_status, batch.request_counts)
 
-    # 3. Collect the answers
-    outputs = {}
+    file_names = {img["id"]: img["file_name"] for img in coco["images"]}
+    dataset = []
+    dropped = 0
     for item in client.messages.batches.results(batch.id):
         if item.result.type != "succeeded":
             print("Failed:", item.custom_id, item.result)
@@ -162,8 +188,32 @@ if __name__ == "__main__":
             continue
 
         text = next(b.text for b in message.content if b.type == "text")
-        outputs[item.custom_id] = json.loads(text)
+        result = json.loads(text)
+
+        image_id = int(item.custom_id)
+        valid_ids = {a["id"] for a in by_image[image_id]}
+
+        for qa in result["qa_pairs"]:
+            q = convert_to_ids(qa["question"], valid_ids)
+            a = convert_to_ids(qa["answer"], valid_ids)
+            if q is None or a is None:
+                dropped += 1
+                continue
+            q_text, q_ids = q
+            a_text, a_ids = a
+            dataset.append(
+                {
+                    "image_id": image_id,
+                    "file_name": file_names[image_id],
+                    "question": q_text,
+                    "answer": a_text,
+                    "question_seg_ann_ids": q_ids,
+                    "answer_seg_ann_ids": a_ids,
+                }
+            )
+
+    print(f"kept {len(dataset)} QA pairs, dropped {dropped}")
 
     # 4. Save
     with open(args.output_path, "w") as f:
-        json.dump(outputs, f, indent=2)
+        json.dump(dataset, f, indent=2)
