@@ -14,11 +14,13 @@ INSTRUMENTS = {
     "Monopolar Curved Scissors",
     "Bipolar Forceps",
     "Prograsp Forceps",
-    "Suction",
+    "Suction Instrument",
     "Large Needle Driver",
-    "Stapler",
     "Ultrasound Probe",
+    "Clip Applier"
 }
+OBJECTS = {"Clamp", "Thread", "Needle"}
+TISSUE = {"Kidney Parenchyma", "Covered Kidney", "Small Intestine"}
 POSITIONS = [
     "top left",
     "top",
@@ -135,10 +137,10 @@ if __name__ == "__main__":
     for ann in coco["annotations"]:
         by_image[ann["image_id"]].append(ann)
 
-    def build_system_prompt(n, m):
-        """n = number of instruments, m = number of adjacent pairs in this image."""
+    def build_system_prompt(n, m, o=0):
+        """n = number of instruments, m = number of adjacent pairs, o = number of objects in this image."""
         fusion = m + min(3, n * (n - 1) // 2 - m)
-        total = 5 * n + fusion + 1
+        total = 5 * n + fusion + o + 1
         return f"""
     Context: 
     - Surgical robotics labels of tools and artifacts in a singular frame. The photo will not be provided, only json labels with attributes are provided. 
@@ -156,6 +158,8 @@ if __name__ == "__main__":
         - Absolute location
     - Must have exactly {fusion} fusion questions relating to the interactions between two or more instruments including relative position ({random.choice(["true or false", "short answer", "sentance"])})
     - One question on the observed description of the general surgical scene (long answer / paragraph answer)
+    - The frame has {o} objects (clamp, thread, needle) listed under "objects": one absolute location question per object, referenced with <SEG: ref> the same way as tools
+    - "tissue" lists the tissue visible in the frame: do not ask questions about tissue, only mention its presence in the surgical scene description
 
     Guidelines with equal significance: 
     - No inferences should be drawn from the labels, and the questions should be as concise as possible. 
@@ -244,6 +248,19 @@ if __name__ == "__main__":
                     "adjacency": sentences,
                 }
             )
+        objects, tissue = [], []
+        for ann in anns:
+            name = names[ann["category_id"]]
+            if name in OBJECTS:
+                objects.append(
+                    {
+                        "ref": f"A{ann['id']}",
+                        "type": name,
+                        "absolute_pos": make_absolute_pos(coco_api.annToMask(ann)),
+                    }
+                )
+            elif name in TISSUE and name not in tissue:
+                tissue.append(name)
         if not tools:
             continue
         requests.append(
@@ -251,12 +268,12 @@ if __name__ == "__main__":
                 "custom_id": str(img["id"]),
                 "params": {
                     "model": "claude-haiku-5-5",
-                    "max_tokens": 10000,
-                    "system": build_system_prompt(len(tools), len(adjacent_pairs)),
+                    "max_tokens": 15000,
+                    "system": build_system_prompt(len(tools), len(adjacent_pairs), len(objects)),
                     "output_config": {
                         "format": {"type": "json_schema", "schema": schema}
                     },
-                    "messages": [{"role": "user", "content": json.dumps(tools)}],
+                    "messages": [{"role": "user", "content": json.dumps({"tools": tools, "objects": objects, "tissue": tissue})}],
                 },
             }
         )
