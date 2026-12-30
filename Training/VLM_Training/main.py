@@ -136,8 +136,10 @@ if __name__ == "__main__":
             )
         optimizer.load_state_dict(ckpt["optimizer"])
         start_epoch = ckpt["epoch"] + 1
+
     wandb.init(
-        project="SurgDepthVLM",
+        entity="SurgDepthVLM",
+        project="Overfit_test",
         id=ckpt["wandb_id"] if ckpt else None,
         resume="allow" if ckpt else None,
         config={
