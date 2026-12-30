@@ -11,7 +11,25 @@ import wandb
 from data import dataset
 from losses import loss
 from model import wrapper
-
+@torch.no_grad()
+def validate(model, loader, device):
+    model.eval()
+    total, dice, masks = 0.0, 0.0, 0
+    for data in loader:
+        gt = data.pop("gt_mask")
+        gt = gt.to(device) if gt is not None else None
+        it = {k: v.to(device) if torch.is_tensor(v) else v for k, v in data.items()}
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            text_loss, pred = model(**it)
+        pred = pred.float() if pred is not None else None
+        total += loss(pred, gt, text_loss)[3].item()
+        if pred is not None:
+            p, g = pred > 0, gt > 0.5
+            inter = (p & g).sum((1, 2)).float()
+            dice += (2 * inter / (p.sum((1, 2)) + g.sum((1, 2)))).sum().item()
+            masks += len(g)
+    model.train()
+    return {"val/total": total / len(loader), "val/dice": dice / max(masks, 1)}
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
@@ -30,6 +48,9 @@ if __name__ == "__main__":
     # Load model
     model_id = "nvidia/Qwen2.5-VL-7B-Surg-CholecT50"
     processor = AutoProcessor.from_pretrained(model_id)
+    processor.chat_template = AutoProcessor.from_pretrained(
+        "Qwen/Qwen2.5-VL-7B-Instruct"
+    ).chat_template
     model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
         model_id,
         torch_dtype=torch.bfloat16,
@@ -116,11 +137,14 @@ if __name__ == "__main__":
     chosen = []
     for ids in list(by_frame.values())[:10]:
         chosen += sorted(ids, key=no_seg)[:4]  # entries with <SEG> come first
-    subdata = torch.utils.data.Subset(train_data, chosen)
-    train_loader = DataLoader(
-        dataset=subdata, batch_size=1, shuffle=True, collate_fn=lambda b: b[0]
-    )
-    num_epochs = 100
+    VAL = {"seq_3", "seq_16"}
+    seq = [d["file_name"].split("_frame")[0] for d in train_data.data]
+    train_ids = [i for i, s in enumerate(seq) if s not in VAL]
+    val_ids = [i for i, s in enumerate(seq) if s in VAL]
+    Subset = torch.utils.data.Subset
+    train_loader = DataLoader(Subset(train_data, train_ids), batch_size=1, shuffle=True, num_workers=4, collate_fn=lambda b: b[0])
+    val_loader = DataLoader(Subset(train_data, val_ids), batch_size=1, num_workers=4, collate_fn=lambda b: b[0])
+    num_epochs = 3
     start_epoch = 0
     ckpt = None
     if args.resume:
@@ -139,7 +163,7 @@ if __name__ == "__main__":
 
     wandb.init(
         entity="SurgDepthVLM",
-        project="Overfit_test",
+        project="SurgDepthVLM",
         id=ckpt["wandb_id"] if ckpt else None,
         resume="allow" if ckpt else None,
         config={
@@ -154,6 +178,10 @@ if __name__ == "__main__":
             "seed": 42,
         },
     )
+    best = float("inf")
+    best_path = os.path.join(args.output_path, "best.pt")
+    if args.resume and os.path.exists(best_path):  # Keep the best score when resuming
+        best = torch.load(best_path, map_location="cpu")["val/total"]
     if ckpt:  # Restore last so nothing above changes the random state
         torch.set_rng_state(ckpt["cpu_rng"])
         torch.cuda.set_rng_state(ckpt["cuda_rng"])
@@ -194,6 +222,11 @@ if __name__ == "__main__":
             if p.requires_grad
         }
         os.makedirs(args.output_path, exist_ok=True)
+        metrics = validate(model_wrapper, val_loader, device)
+        wandb.log({**metrics, "epoch": epoch})
+        if metrics["val/total"] < best:
+            best = metrics["val/total"]
+            torch.save({"model": trainable, "epoch": epoch, "best": best, **metrics}, os.path.join(args.output_path, "best.pt"))
         # last.pt is overwritten every epoch and has everything needed to resume
         last_path = os.path.join(args.output_path, "last.pt")
         torch.save(
