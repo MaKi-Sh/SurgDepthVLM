@@ -17,7 +17,7 @@ INSTRUMENTS = {
     "Suction Instrument",
     "Large Needle Driver",
     "Ultrasound Probe",
-    "Clip Applier"
+    "Clip Applier",
 }
 OBJECTS = {"Clamp", "Thread", "Needle"}
 TISSUE = {"Kidney Parenchyma", "Covered Kidney", "Small Intestine"}
@@ -269,11 +269,20 @@ if __name__ == "__main__":
                 "params": {
                     "model": "claude-haiku-5-5",
                     "max_tokens": 15000,
-                    "system": build_system_prompt(len(tools), len(adjacent_pairs), len(objects)),
+                    "system": build_system_prompt(
+                        len(tools), len(adjacent_pairs), len(objects)
+                    ),
                     "output_config": {
                         "format": {"type": "json_schema", "schema": schema}
                     },
-                    "messages": [{"role": "user", "content": json.dumps({"tools": tools, "objects": objects, "tissue": tissue})}],
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": json.dumps(
+                                {"tools": tools, "objects": objects, "tissue": tissue}
+                            ),
+                        }
+                    ],
                 },
             }
         )
