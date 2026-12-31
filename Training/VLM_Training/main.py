@@ -186,6 +186,7 @@ if __name__ == "__main__":
         torch.set_rng_state(ckpt["cpu_rng"])
         torch.cuda.set_rng_state(ckpt["cuda_rng"])
         del ckpt
+    bad_updates = 0
     for epoch in range(start_epoch, num_epochs):
         running = 0.0
         for step, data in enumerate(train_loader):
@@ -213,9 +214,26 @@ if __name__ == "__main__":
                 }
             )
             if (step + 1) % 8 == 0 or step + 1 == len(train_loader):
-                torch.nn.utils.clip_grad_norm_(fast + decoder + slow, 1.0)
-                optimizer.step()
+                norm = torch.nn.utils.clip_grad_norm_(fast + decoder + slow, 1.0)
+                if torch.isfinite(norm):
+                    optimizer.step()
+                    bad_updates = 0
+                else:  # One bad gradient would turn every weight into NaN
+                    bad_updates += 1
+                    print(f"SKIPPED update: epoch {epoch} step {step + 1}, norm {norm}")
+                    if bad_updates >= 10:
+                        raise RuntimeError("10 non-finite updates in a row")
                 optimizer.zero_grad()
+            if (step + 1) % 1000 == 0:  # Weights-only backup within the epoch
+                os.makedirs(args.output_path, exist_ok=True)
+                torch.save(
+                    {
+                        name: p.detach().cpu()
+                        for name, p in model_wrapper.named_parameters()
+                        if p.requires_grad
+                    },
+                    os.path.join(args.output_path, "backup.pt"),
+                )
         trainable = {
             name: p.detach().cpu()
             for name, p in model_wrapper.named_parameters()
