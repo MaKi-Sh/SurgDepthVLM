@@ -37,7 +37,9 @@ def metrics(pred_disp, gt_disp, min_disp=0.0, max_disp=None):
     valid_mask = gt_valid & np.isfinite(pred) & (pred > 0)
     # % of pixels that have ground truth but no prediction (method left them invalid / filtered out)
     n_gt = np.count_nonzero(gt_valid)
-    skipped_pct = 100.0 * (n_gt - np.count_nonzero(valid_mask)) / n_gt if n_gt else float("nan")
+    skipped_pct = (
+        100.0 * (n_gt - np.count_nonzero(valid_mask)) / n_gt if n_gt else float("nan")
+    )
     if not np.any(valid_mask):
         return (float("nan"),) * 4 + (float(skipped_pct),)
     valid_pred = pred[valid_mask]
@@ -82,7 +84,9 @@ if __name__ == "__main__":
             parts = (
                 rel.parts
             )  # e.g. ('dataset_1', 'keyframe_2', 'data', 'disparity', '000123.tiff')
-            mae, abs_rel, rmse, delta_110, skipped_pct = metrics(pred, gt, max_disp=args.max_disp)
+            mae, abs_rel, rmse, delta_110, skipped_pct = metrics(
+                pred, gt, max_disp=args.max_disp
+            )
             writer.writerow(
                 {
                     "path": str(rel),

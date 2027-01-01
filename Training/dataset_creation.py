@@ -151,7 +151,7 @@ if __name__ == "__main__":
     - Write exactly {total} questions for this frame
     - Must have one question per instrument per topic ({random.choice(["true or false", "short answer", "sentance"])}), which is listed below 
     - Topics: 
-        - Occulation (one instrument blocking another)
+        - Occlusion (one instrument blocking another)
         - Action States (grasping, cutting, idle, etc as described in the attributes) 
         - State (Open, Closed, etc as described in the attributes)
         - Contact (as descibed in the attribute)
